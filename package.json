@@ -13,7 +13,9 @@
     "typecheck": "tsc",
     "build": "node build.mjs",
     "app": "node build.mjs && electron dist/client/main.cjs",
-    "dist:client": "node build.mjs && electron-builder -c build-client.json --publish never"
+    "dist:client": "node build.mjs && electron-builder -c build-client.json --publish never",
+    "server-app": "node build.mjs && electron dist/server/main.cjs",
+    "dist:server": "node build.mjs && electron-builder -c build-server.json --publish never"
   },
   "dependencies": {
     "node-datachannel": "^0.33.7",

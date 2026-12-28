@@ -1,0 +1,33 @@
+{
+  "appId": "dev.alybit.libreseek.server",
+  "productName": "LibreSeek Start Server",
+  "extraMetadata": {
+    "name": "libreseek-server",
+    "main": "dist/server/main.cjs"
+  },
+  "files": [
+    "dist/server/**",
+    "package.json",
+    "!node_modules/node-datachannel/**",
+    "!node_modules/@node-datachannel/**"
+  ],
+  "directories": {
+    "output": "release/server"
+  },
+  "npmRebuild": false,
+  "linux": {
+    "target": [
+      "AppImage",
+      "deb"
+    ],
+    "category": "Network",
+    "maintainer": "AlybitDev <AlybitDev@users.noreply.github.com>",
+    "executableName": "libreseek-server"
+  },
+  "win": {
+    "target": "nsis"
+  },
+  "mac": {
+    "target": "dmg"
+  }
+}
