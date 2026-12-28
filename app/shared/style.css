@@ -1,0 +1,12 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { max-width: 46rem; margin: 0 auto; padding: 1.5rem; }
+h1 { font-size: 1.4rem; }
+h2 { font-size: 1.05rem; margin-top: 1.8rem; }
+label { display: block; margin: .6rem 0 .2rem; }
+input, textarea { font: inherit; width: 100%; box-sizing: border-box; padding: .4rem; }
+button { font: inherit; padding: .35rem .9rem; margin-top: .5rem; }
+ul { list-style: none; padding: 0; }
+li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; border-bottom: 1px solid #8884; padding: .4rem 0; }
+li button { margin: 0; flex: none; }
+small, .note { opacity: .7; }
+#message { min-height: 1.4em; }

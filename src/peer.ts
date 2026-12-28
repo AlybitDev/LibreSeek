@@ -345,7 +345,7 @@ async function onlinePeers(url: string): Promise<Peer[]> {
 // onData until it returns a value.
 async function ask<T>(
   routes: Route[], key: string, request: Request, timeout: number,
-  onData: (data: string | Buffer) => T | undefined,
+  onData: (data: string | Buffer) => T | undefined, signal?: AbortSignal,
 ): Promise<T> {
   let failure: unknown = new Error('no way to reach this author');
   for (const route of routes) {
@@ -354,9 +354,9 @@ async function ask<T>(
       return await askOnce(route, key, request, timeout, (data) => {
         received = true;
         return onData(data);
-      });
+      }, signal);
     } catch (error) {
-      if (received) throw error;
+      if (received || signal?.aborted) throw error;
       failure = error;
     }
   }
@@ -365,7 +365,7 @@ async function ask<T>(
 
 async function askOnce<T>(
   route: Route, key: string, request: Request, timeout: number,
-  onData: (data: string | Buffer) => T | undefined,
+  onData: (data: string | Buffer) => T | undefined, signal?: AbortSignal,
 ): Promise<T> {
   const server = await connect(route.server);
   const pc = new PeerConnection('reader', { iceServers: stunServers() });
@@ -377,6 +377,9 @@ async function askOnce<T>(
         timer = setTimeout(() => reject(new Error('no response; a direct connection may not be possible')), timeout);
       };
       stalled();
+      const cancel = () => reject(new Error('the download was cancelled'));
+      if (signal?.aborted) return cancel();
+      signal?.addEventListener('abort', cancel, { once: true });
 
       let offer = '';
       let direct = false;
@@ -459,7 +462,7 @@ export async function search(urls: string[], query: string, timeout = 10_000): P
   return results;
 }
 
-export async function download(result: Result, folder: string, timeout = 30_000): Promise<string> {
+export async function download(result: Result, folder: string, timeout = 30_000, signal?: AbortSignal): Promise<string> {
   await mkdir(folder, { recursive: true });
   const name = clean(basename(result.file)).replace(/[<>:"/\\|?*]/g, '_').replace(/^\.+/, '') || result.hash;
   const target = join(folder, name);
@@ -485,7 +488,7 @@ export async function download(result: Result, folder: string, timeout = 30_000)
       hash.update(data);
       writeFileSync(file.fd, data);
       return undefined;
-    });
+    }, signal);
     // link() is all-or-nothing and never overwrites; some filesystems lack it.
     await link(partial, target)
       .catch((error) => {
