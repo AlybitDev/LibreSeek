@@ -18,6 +18,16 @@ npm test
 Across the internet, add `--server ws://your-host:8787`. Repeat `--server` to use
 several start servers. Put public servers behind TLS and use `wss://`.
 
+## Desktop app
+
+```sh
+npm run app          # run it
+npm run dist:client  # build installers into release/client
+```
+
+Installers are built for the system you run this on. On Ubuntu 24.04 and newer,
+use the `.deb`: the AppImage is blocked by the system's sandbox rule.
+
 ## How it works
 
 - A start server only lets people find each other. It holds no books or book lists.

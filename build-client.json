@@ -1,0 +1,29 @@
+{
+  "appId": "dev.alybit.libreseek",
+  "productName": "LibreSeek",
+  "extraMetadata": {
+    "main": "dist/client/main.cjs"
+  },
+  "files": [
+    "dist/client/**",
+    "package.json"
+  ],
+  "directories": {
+    "output": "release/client"
+  },
+  "npmRebuild": false,
+  "linux": {
+    "target": [
+      "AppImage",
+      "deb"
+    ],
+    "category": "Network",
+    "maintainer": "AlybitDev <AlybitDev@users.noreply.github.com>"
+  },
+  "win": {
+    "target": "nsis"
+  },
+  "mac": {
+    "target": "dmg"
+  }
+}

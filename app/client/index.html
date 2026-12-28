@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+  <title>LibreSeek</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>LibreSeek</h1>
+  <p id="message" role="status"></p>
+
+  <h2>Start servers</h2>
+  <label for="servers">One address per line</label>
+  <textarea id="servers" rows="3"></textarea>
+
+  <h2>Find books</h2>
+  <form id="search">
+    <input id="query" placeholder="Title or author" aria-label="Title or author">
+    <button>Search</button>
+  </form>
+  <ul id="results"></ul>
+  <button id="downloadFolder" type="button">Change download folder</button>
+  <div><small id="downloadPath"></small></div>
+
+  <h2>Share your books</h2>
+  <label for="name">Pen name</label>
+  <input id="name" maxlength="80">
+  <button id="shareFolder" type="button">Choose book folder</button>
+  <div><small id="sharePath"></small></div>
+  <button id="share" type="button">Start sharing</button>
+  <p class="note">While sharing, readers who connect can see your IP address.</p>
+  <ul id="status"></ul>
+  <ul id="shared"></ul>
+
+  <script src="renderer.js"></script>
+</body>
+</html>
