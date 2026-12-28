@@ -46,6 +46,9 @@ use the `.deb`: the AppImage is blocked by the system's sandbox rule.
 - Start servers do not talk to each other. You see authors on the ones you listed.
 - A search connects to each online author (up to 100 per start server).
 - Peers can see each other's IP address.
+- Books over 500 MB are not shared or downloaded.
+- Anonymous readers share an author's limited slots, so a determined one can crowd out others.
+- A start server takes up to 1000 connections. Rate limit public ones in front of it.
 - A STUN server (Google's by default) is used to find public addresses. Change it with `LIBRESEEK_STUN`.
 - A start server could pair a pen name with the wrong key. Compare the fingerprint the author's
   client prints with the part of the book id before the hyphen, using a channel you trust.
