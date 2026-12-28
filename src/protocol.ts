@@ -44,6 +44,7 @@ export type Reply = { type: 'results'; books: Book[] } | { type: 'done' } | { ty
 export const CHUNK_SIZE = 16 * 1024;
 export const MAX_BOOKS = 500;
 export const MAX_RESULTS = 100;
+export const MAX_BOOK_SIZE = 500 * 1024 * 1024; // limits what a stranger can make you store
 
 export const publicKeyString = (key: KeyObject) =>
   createPublicKey(key).export({ type: 'spki', format: 'der' }).toString('base64');

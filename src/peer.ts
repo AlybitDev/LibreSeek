@@ -1,12 +1,12 @@
 // Everything the client does over the network.
 import { createHash, generateKeyPairSync, createPrivateKey, randomUUID, type KeyObject } from 'node:crypto';
-import { createReadStream, writeFileSync, type BigIntStats } from 'node:fs';
-import { constants, copyFile, lstat, mkdir, open, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { writeFileSync, type BigIntStats } from 'node:fs';
+import { constants, copyFile, link, mkdir, open, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { PeerConnection, type DataChannel } from 'node-datachannel';
 import WebSocket from 'ws';
 import {
-  CHUNK_SIZE, MAX_BOOKS, MAX_RESULTS, answerPayload, clean, isPublicKey, joinPayload, publicKeyString, signData, verifyData,
+  CHUNK_SIZE, MAX_BOOKS, MAX_BOOK_SIZE, MAX_RESULTS, answerPayload, clean, isPublicKey, joinPayload, publicKeyString, signData, verifyData,
   type Book, type FromServer, type Peer, type Reply, type Request, type Result, type Route, type ToServer,
 } from './protocol.ts';
 
@@ -28,27 +28,43 @@ export async function loadKey(home: string): Promise<KeyObject> {
   return createPrivateKey(await readFile(path));
 }
 
-async function hashFile(path: string) {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest('hex');
+const openFile = (path: string) => open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+
+async function inspect(path: string) {
+  const file = await openFile(path);
+  try {
+    const stats = await file.stat({ bigint: true });
+    if (!stats.isFile() || stats.size > BigInt(MAX_BOOK_SIZE)) return undefined;
+    const hash = createHash('sha256');
+    let size = 0;
+    for await (const chunk of file.createReadStream({ autoClose: false })) {
+      hash.update(chunk);
+      size += chunk.length;
+    }
+    return { size, hash: hash.digest('hex'), identity: identify(stats) };
+  } finally {
+    await file.close();
+  }
 }
 
-// Only regular files directly inside the folder; symlinks are skipped.
 type Shared = Book & { path: string; identity: string };
 
 const identify = (stats: BigIntStats) => `${stats.dev}:${stats.ino}`;
 
+// Only regular files directly inside the folder; symlinks are skipped.
 export async function scan(folder: string): Promise<Shared[]> {
-  const books = [];
+  const books: Shared[] = [];
   for (const entry of await readdir(folder, { withFileTypes: true })) {
+    if (books.length === MAX_BOOKS) break;
     const extension = extname(entry.name).toLowerCase();
     if (!entry.isFile() || entry.name.startsWith('.') || !EXTENSIONS.has(extension)) continue;
     const path = join(folder, entry.name);
     const title = basename(entry.name, extname(entry.name)).replace(/[_]+/g, ' ');
-    books.push({ title, file: entry.name, size: (await stat(path)).size, hash: await hashFile(path), path, identity: identify(await lstat(path, { bigint: true })) });
+    // A file that vanished or became a link since it was listed is left out.
+    const details = await inspect(path).catch(() => undefined);
+    if (details) books.push({ title, file: entry.name, path, ...details });
   }
-  return books.slice(0, MAX_BOOKS);
+  return books;
 }
 
 export interface Server {
@@ -112,7 +128,7 @@ function describe(pc: PeerConnection, start: () => void): Promise<string> {
 
 async function upload(channel: DataChannel, book: Shared, stallTimeout: number) {
   // The path may now be a link to something that was never shared.
-  const file = await open(book.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  const file = await openFile(book.path);
   try {
     if (identify(await file.stat({ bigint: true })) !== book.identity) {
       throw new Error(`"${book.title}" was replaced; restart sharing to offer it`);
@@ -183,12 +199,14 @@ export async function share(
         const request = JSON.parse(data as string) as Request;
         if (request.type === 'search') {
           const words = request.query.toLowerCase().split(/\s+/).filter(Boolean);
+          // A long hash prefix finds one book, however many are shared.
+          const byHash = /^[0-9a-f]{12,64}$/.test(request.query);
           const found = books
-            // A long hash prefix finds one book, however many are shared.
-            .filter((book) => (/^[0-9a-f]{12,64}$/.test(request.query) && book.hash.startsWith(request.query))
-              || words.every((word) => `${book.title} ${name}`.toLowerCase().includes(word)))
+            .filter((book) => byHash
+              ? book.hash.startsWith(request.query)
+              : words.every((word) => `${book.title} ${name}`.toLowerCase().includes(word)))
             .slice(0, MAX_RESULTS)
-            .map(({ path, ...book }) => book);
+            .map(({ title, file, size, hash }) => ({ title, file, size, hash }));
           channel.sendMessage(JSON.stringify({ type: 'results', books: found } satisfies Reply));
           return;
         }
@@ -432,7 +450,7 @@ export async function search(urls: string[], query: string, timeout = 10_000): P
       }).catch(() => []);
       for (const book of books) {
         const { title, file, size, hash } = book ?? {};
-        if (typeof title !== 'string' || typeof file !== 'string' || !Number.isSafeInteger(size) || typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) continue;
+        if (typeof title !== 'string' || typeof file !== 'string' || !Number.isSafeInteger(size) || size < 0 || size > MAX_BOOK_SIZE || typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) continue;
         results.push({ title, file, size, hash, author: author.name, key: author.key, routes: author.routes });
       }
     }
@@ -468,9 +486,15 @@ export async function download(result: Result, folder: string, timeout = 30_000)
       writeFileSync(file.fd, data);
       return undefined;
     });
-    await copyFile(partial, target, constants.COPYFILE_EXCL).catch((error) => {
-      throw error.code === 'EEXIST' ? new Error(`${target} already exists`) : error;
-    });
+    // link() is all-or-nothing and never overwrites; some filesystems lack it.
+    await link(partial, target)
+      .catch((error) => {
+        if (error.code === 'EEXIST') throw error;
+        return copyFile(partial, target, constants.COPYFILE_EXCL);
+      })
+      .catch((error) => {
+        throw error.code === 'EEXIST' ? new Error(`${target} already exists`) : error;
+      });
     return target;
   } finally {
     await file.close().catch(() => {});

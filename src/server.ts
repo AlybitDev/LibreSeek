@@ -12,16 +12,24 @@ interface Client {
 
 export type StartServer = WebSocketServer & { authors(): number; stop(): void };
 
-export function startServer(port: number): Promise<StartServer> {
+const MAX_CLIENTS = 1000;
+const VISITOR_TIMEOUT = 10 * 60_000; // anyone who has not joined as an author
+
+export function startServer(port: number, maxClients = MAX_CLIENTS): Promise<StartServer> {
   const clients = new Map<string, Client>();
   const server = new WebSocketServer({ port, maxPayload: 64 * 1024 });
   const send = (socket: WebSocket, message: FromServer) => socket.send(JSON.stringify(message));
 
   server.on('connection', (socket) => {
+    if (clients.size >= maxClients) return socket.close(1013, 'server full');
     const id = randomUUID();
     const client: Client = { socket, nonce: randomBytes(16).toString('hex') };
     clients.set(id, client);
-    socket.on('close', () => clients.delete(id));
+    const timer = setTimeout(() => client.author || socket.terminate(), VISITOR_TIMEOUT);
+    socket.on('close', () => {
+      clearTimeout(timer);
+      clients.delete(id);
+    });
     socket.on('error', () => socket.terminate());
     socket.on('message', (raw) => {
       try {

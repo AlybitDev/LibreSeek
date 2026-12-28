@@ -43,6 +43,7 @@ test('search lists books only', async () => {
   const results = await search(urls, 'first novel');
   assert.equal(results.length, 1);
   assert.equal(results[0].title, 'My First Novel');
+  assert.deepEqual(Object.keys(results[0]).sort(), ['author', 'file', 'hash', 'key', 'routes', 'size', 'title']);
   assert.equal((await search(urls, 'secrets')).length, 0);
 });
 
@@ -213,4 +214,13 @@ test('a transfer survives the start server going away, and a swapped link is not
   onSend = () => own.stop();
   assert.ok(content.equals(await readFile(await download(result, join(root, 'survived')))));
   author.stop();
+});
+
+test('a full start server turns newcomers away', async () => {
+  const small = await startServer(0, 1);
+  const address = `ws://localhost:${(small.address() as AddressInfo).port}`;
+  const first = await connect(address);
+  await assert.rejects(connect(address), /closed/);
+  first.close();
+  small.stop();
 });
