@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+  <title>LibreSeek Start Server</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>LibreSeek Start Server</h1>
+  <p>Lets readers and authors find each other. It holds no books.</p>
+  <label for="port">Port</label>
+  <input id="port" type="number" min="1" max="65535">
+  <button id="toggle" type="button">Start</button>
+  <p id="message" role="status"></p>
+  <ul id="addresses"></ul>
+  <p class="note">These addresses work on your local network. For people elsewhere, forward the port on your router or use a hosted machine.</p>
+  <script src="renderer.js"></script>
+</body>
+</html>

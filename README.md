@@ -23,6 +23,8 @@ several start servers. Put public servers behind TLS and use `wss://`.
 ```sh
 npm run app          # run it
 npm run dist:client  # build installers into release/client
+npm run server-app   # the start server, in a window
+npm run dist:server  # its installers, into release/server
 ```
 
 Installers are built for the system you run this on. On Ubuntu 24.04 and newer,
