@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import { cleanup } from 'node-datachannel';
-import { download, loadKey, search, share } from '../src/peer.ts';
+import { WebSocketServer } from 'ws';
+import { connect, download, loadKey, search, share } from '../src/peer.ts';
 import { publicKeyString } from '../src/protocol.ts';
 import { startServer } from '../src/server.ts';
 
@@ -86,4 +87,24 @@ test('rejects a file that changed after it was listed', async () => {
   const out = join(root, 'changed');
   await assert.rejects(download(result, out), /did not match/);
   assert.deepEqual(await readdir(out), []);
+});
+
+test('gives up on a silent or junk start server', async () => {
+  for (const [greeting, expected] of [[undefined, /did not reply/], ['not json', /not a LibreSeek server/]] as const) {
+    const bad = new WebSocketServer({ port: 0 });
+    bad.on('connection', (socket) => greeting && socket.send(greeting));
+    await new Promise((resolve) => bad.once('listening', resolve));
+    await assert.rejects(connect(`ws://localhost:${(bad.address() as AddressInfo).port}`, 500), expected);
+    bad.close();
+  }
+});
+
+test('two downloads of one book at once do not corrupt each other', async () => {
+  await writeFile(join(root, 'My_First_Novel.epub'), content);
+  const [result] = await search(urls, '');
+  const paths = await Promise.all(['one', 'two'].map((dir) => download(result, join(root, dir))));
+  for (const path of paths) assert.ok(content.equals(await readFile(path)));
+  const same = await Promise.allSettled([1, 2].map(() => download(result, join(root, 'same'))));
+  assert.deepEqual(same.map((s) => s.status).sort(), ['fulfilled', 'rejected']);
+  assert.deepEqual(await readdir(join(root, 'same')), ['My_First_Novel.epub']);
 });
