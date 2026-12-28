@@ -55,6 +55,11 @@ for (const [button, kind, label] of [['shareFolder', 'share', 'sharePath'], ['do
   });
 }
 
+// The pen name and folder are fixed while sharing, including while it starts.
+const lock = (locked) => {
+  for (const id of ['name', 'shareFolder']) $(id).disabled = locked;
+};
+
 $('share').onclick = () => run($('share'), async () => {
   if (sharing) {
     await api.stopSharing();
@@ -63,13 +68,17 @@ $('share').onclick = () => run($('share'), async () => {
     say('Stopped sharing.');
   } else {
     say('Reading your books…');
-    const { books, fingerprint } = await api.share(servers(), $('name').value.trim());
+    lock(true);
+    const { books, fingerprint } = await api.share(servers(), $('name').value.trim()).catch((error) => {
+      lock(false);
+      throw error;
+    });
     $('shared').replaceChildren(...books.map((title) => item(title)));
     say(`Sharing ${books.length} book(s). Your key fingerprint is ${fingerprint}.`);
   }
   sharing = !sharing;
   $('share').textContent = sharing ? 'Stop sharing' : 'Start sharing';
-  for (const id of ['name', 'shareFolder']) $(id).disabled = sharing;
+  lock(sharing);
 });
 
 api.onStatus((status) => {

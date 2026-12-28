@@ -224,3 +224,14 @@ test('a full start server turns newcomers away', async () => {
   first.close();
   small.stop();
 });
+
+test('a cancelled download leaves nothing behind', async () => {
+  await writeFile(join(root, 'My_First_Novel.epub'), content);
+  const [result] = await search(urls, '');
+  const out = join(root, 'cancelled');
+  const controller = new AbortController();
+  const running = download(result, out, 30_000, controller.signal);
+  setTimeout(() => controller.abort(), 5);
+  await assert.rejects(running, /cancelled/);
+  assert.deepEqual(await readdir(out), []);
+});
