@@ -1,6 +1,6 @@
 // Everything the client does over the network.
-import { createHash, generateKeyPairSync, createPrivateKey, type KeyObject } from 'node:crypto';
-import { createReadStream, writeSync } from 'node:fs';
+import { createHash, generateKeyPairSync, createPrivateKey, randomUUID, type KeyObject } from 'node:crypto';
+import { createReadStream, writeFileSync } from 'node:fs';
 import { constants, copyFile, mkdir, open, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { PeerConnection, type DataChannel } from 'node-datachannel';
@@ -52,19 +52,37 @@ export interface Server {
   close(): void;
 }
 
-export function connect(url: string): Promise<Server> {
-  const socket = new WebSocket(url, { handshakeTimeout: 8000, maxPayload: 512 * 1024 });
+function parse(data: unknown): FromServer | undefined {
+  try {
+    const message = JSON.parse(String(data));
+    return typeof message?.type === 'string' ? message : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function connect(url: string, timeout = 8000): Promise<Server> {
+  const socket = new WebSocket(url, { handshakeTimeout: timeout, maxPayload: 512 * 1024 });
   return new Promise((resolve, reject) => {
-    socket.once('error', reject);
-    socket.once('close', () => reject(new Error('server closed the connection')));
+    const fail = (error: Error) => {
+      clearTimeout(timer);
+      reject(error);
+      socket.terminate();
+    };
+    const timer = setTimeout(() => fail(new Error('the start server did not reply')), timeout);
+    socket.on('error', fail);
+    socket.once('close', () => fail(new Error('server closed the connection')));
     socket.once('message', (raw) => {
-      const hello = JSON.parse(raw.toString()) as FromServer;
-      if (hello.type !== 'hello') return reject(new Error('not a LibreSeek server'));
-      socket.on('error', () => socket.terminate());
+      const hello = parse(raw);
+      if (hello?.type !== 'hello') return fail(new Error('not a LibreSeek server'));
+      clearTimeout(timer);
       resolve({
         nonce: hello.nonce,
         send: (message) => socket.send(JSON.stringify(message)),
-        onMessage: (listener) => socket.on('message', (data) => listener(JSON.parse(data.toString()))),
+        onMessage: (listener) => socket.on('message', (data) => {
+          const message = parse(data);
+          if (message) listener(message);
+        }),
         onClose: (listener) => socket.on('close', listener),
         close: () => socket.close(),
       });
@@ -177,14 +195,23 @@ export async function share(
       link.server = server;
       server.onClose(retry);
       await new Promise<void>((resolve) => {
-        server.onClose(resolve);
+        // Closing triggers a retry.
+        const timer = setTimeout(() => server.close(), 8000);
+        server.onClose(() => {
+          clearTimeout(timer);
+          resolve();
+        });
         server.onMessage((message) => {
           if (message.type === 'joined') {
+            clearTimeout(timer);
             link.online = true;
             onStatus(status());
             resolve();
           }
-          if (message.type === 'error') log(`${link.url}: ${clean(message.message)}`);
+          if (message.type === 'error') {
+            log(`${link.url}: ${clean(String(message.message))}`);
+            if (!link.online) server.close();
+          }
           if (message.type === 'offer') answer(server, message.from, message.sdp);
         });
         server.send({
@@ -221,7 +248,11 @@ async function onlinePeers(url: string): Promise<Peer[]> {
       timer = setTimeout(() => reject(new Error('the start server did not reply')), 8000);
       server.onClose(() => reject(new Error('server closed the connection')));
       server.onMessage((message) => {
-        if (message.type === 'peers') resolve(message.peers);
+        if (message.type === 'peers' && Array.isArray(message.peers)) {
+          resolve(message.peers.slice(0, 100).filter(
+            (p) => typeof p?.peer === 'string' && typeof p.name === 'string' && typeof p.key === 'string',
+          ));
+        }
         if (message.type === 'error') reject(new Error(clean(message.message)));
       });
       server.send({ type: 'peers' });
@@ -277,7 +308,11 @@ async function askOnce<T>(
         if (!verifyData(key, answerPayload(offer, message.sdp), message.signature)) {
           return reject(new Error("the reply was not signed by this author's key"));
         }
-        pc.setRemoteDescription(message.sdp, 'answer' as never);
+        try {
+          pc.setRemoteDescription(message.sdp, 'answer' as never);
+        } catch (error) {
+          reject(error);
+        }
       });
       pc.onGatheringStateChange((state) => {
         if (state !== 'complete') return;
@@ -328,9 +363,10 @@ export async function search(urls: string[], query: string, timeout = 10_000): P
     for (let author = queue.pop(); author; author = queue.pop()) {
       const books = await ask(author.routes, author.key, { type: 'search', query }, timeout, (data) => {
         const reply = JSON.parse(data.toString()) as Reply;
-        return reply.type === 'results' ? reply.books.slice(0, MAX_RESULTS) : undefined;
+        return reply.type === 'results' && Array.isArray(reply.books) ? reply.books.slice(0, MAX_RESULTS) : undefined;
       }).catch(() => []);
-      for (const { title, file, size, hash } of books) {
+      for (const book of books) {
+        const { title, file, size, hash } = book ?? {};
         if (typeof title !== 'string' || typeof file !== 'string' || !Number.isSafeInteger(size) || !/^[0-9a-f]{64}$/.test(hash)) continue;
         results.push({ title, file, size, hash, author: author.name, key: author.key, routes: author.routes });
       }
@@ -344,8 +380,8 @@ export async function download(result: Result, folder: string, timeout = 30_000)
   await mkdir(folder, { recursive: true });
   const name = clean(basename(result.file)).replace(/[<>:"/\\|?*]/g, '_').replace(/^\.+/, '') || result.hash;
   const target = join(folder, name);
-  const partial = join(folder, `.${result.hash}.${process.pid}.part`);
-  const file = await open(partial, 'w');
+  const partial = join(folder, `.${randomUUID()}.part`);
+  const file = await open(partial, 'wx');
 
   try {
     const hash = createHash('sha256');
@@ -360,7 +396,7 @@ export async function download(result: Result, folder: string, timeout = 30_000)
       received += data.length;
       if (received > result.size) throw new Error('the author sent more than was listed');
       hash.update(data);
-      writeSync(file.fd, data);
+      writeFileSync(file.fd, data);
       return undefined;
     });
     await copyFile(partial, target, constants.COPYFILE_EXCL).catch((error) => {
