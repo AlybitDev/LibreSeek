@@ -2,7 +2,7 @@
 // no book lists and sees no searches.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { clean, joinPayload, verifyData, type FromServer, type ToServer } from './protocol.ts';
+import { clean, isPublicKey, joinPayload, verifyData, type FromServer, type ToServer } from './protocol.ts';
 
 interface Client {
   socket: WebSocket;
@@ -38,7 +38,7 @@ export function startServer(port: number): Promise<StartServer> {
     switch (message.type) {
       case 'join': {
         const { name, key, signature } = message;
-        if (!verifyData(key, joinPayload(client.nonce, name), signature)) return fail('bad signature');
+        if (!isPublicKey(key) || !verifyData(key, joinPayload(client.nonce, name), signature)) return fail('bad signature');
         client.author = { name: clean(name), key };
         return send(client.socket, { type: 'joined' });
       }

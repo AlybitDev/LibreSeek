@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import type { AddressInfo } from 'node:net';
-import { cleanup } from 'node-datachannel';
-import { WebSocketServer } from 'ws';
+import { cleanup, PeerConnection } from 'node-datachannel';
+import WebSocket, { WebSocketServer } from 'ws';
 import { connect, download, loadKey, search, share } from '../src/peer.ts';
-import { publicKeyString } from '../src/protocol.ts';
+import { answerPayload, joinPayload, publicKeyString, signData } from '../src/protocol.ts';
 import { startServer } from '../src/server.ts';
 
 process.env.LIBRESEEK_STUN = ''; // local test, no outside requests
@@ -107,4 +107,110 @@ test('two downloads of one book at once do not corrupt each other', async () => 
   const same = await Promise.allSettled([1, 2].map(() => download(result, join(root, 'same'))));
   assert.deepEqual(same.map((s) => s.status).sort(), ['fulfilled', 'rejected']);
   assert.deepEqual(await readdir(join(root, 'same')), ['My_First_Novel.epub']);
+});
+
+// An author who answers every request with whatever it likes.
+async function fakeAuthor(server: string, reply: (send: (value: unknown) => void) => void, key?: string) {
+  const privateKey = await loadKey(join(root, 'fake'));
+  const socket = new WebSocket(server);
+  const connections: PeerConnection[] = [];
+  const joined = new Promise<string>((resolve) => {
+    socket.on('message', (raw) => {
+      const message = JSON.parse(raw.toString());
+      if (message.type === 'hello') {
+        socket.send(JSON.stringify({
+          type: 'join', name: 'Fake', key: key ?? publicKeyString(privateKey),
+          signature: signData(privateKey, joinPayload(message.nonce, 'Fake')),
+        }));
+      }
+      if (message.type === 'joined' || message.type === 'error') resolve(message.type);
+      if (message.type !== 'offer') return;
+      const pc = new PeerConnection('fake', { iceServers: [] });
+      connections.push(pc);
+      pc.onDataChannel((channel) => channel.onMessage(() => reply((value) => {
+        if (channel.isOpen()) channel.sendMessage(JSON.stringify(value));
+      })));
+      pc.onGatheringStateChange((state) => {
+        if (state !== 'complete') return;
+        const sdp = pc.localDescription()!.sdp;
+        socket.send(JSON.stringify({
+          type: 'answer', to: message.from, sdp, signature: signData(privateKey, answerPayload(message.sdp, sdp)),
+        }));
+      });
+      pc.setRemoteDescription(message.sdp, 'offer' as never);
+    });
+  });
+  return {
+    joined,
+    stop() {
+      for (const pc of connections) pc.close();
+      socket.terminate();
+    },
+  };
+}
+
+test('one hostile author cannot break or hold up a search', async () => {
+  const junk = await fakeAuthor(url, (send) => send({
+    type: 'results', books: [null, { title: 'Bad', file: 'bad.epub', size: 1, hash: { toString: null } }],
+  }));
+  await junk.joined;
+  assert.equal((await search(urls, '')).length, 1);
+  junk.stop();
+
+  let chatter: NodeJS.Timeout | undefined;
+  const noisy = await fakeAuthor(url, (send) => { chatter = setInterval(() => send({ type: 'done' }), 50); });
+  await noisy.joined;
+  assert.equal((await search(urls, '', 1000)).length, 1);
+  clearInterval(chatter);
+  noisy.stop();
+});
+
+test('the start server refuses a padded key', async () => {
+  const padded = publicKeyString(await loadKey(join(root, 'fake'))) + ' '.repeat(1000);
+  const author = await fakeAuthor(url, () => {}, padded);
+  assert.equal(await author.joined, 'error');
+  author.stop();
+});
+
+test('a book past the first 100 can be found by its hash', async () => {
+  const folder = join(root, 'many');
+  await mkdir(folder);
+  for (let i = 0; i <= 100; i++) await writeFile(join(folder, `book${String(i).padStart(3, '0')}.txt`), `book ${i}`);
+  const own = await startServer(0);
+  const address = [`ws://localhost:${(own.address() as AddressInfo).port}`];
+  const many = await share(address, folder, 'Many', await loadKey(join(root, 'many-key')), () => {});
+  for (const book of many.books) {
+    const found = await search(address, book.hash.slice(0, 12));
+    assert.equal(found[0]?.hash, book.hash);
+    if (book !== many.books[0]) break;
+  }
+  const last = many.books.at(-1)!;
+  assert.equal((await search(address, last.hash.slice(0, 12)))[0].title, last.title);
+  many.stop();
+  own.stop();
+});
+
+test('a transfer survives the start server going away, and a swapped link is not sent', async () => {
+  const folder = join(root, 'swap');
+  await mkdir(folder);
+  await writeFile(join(folder, 'book.txt'), content);
+  await writeFile(join(root, 'private'), content);
+  const own = await startServer(0);
+  const address = [`ws://localhost:${(own.address() as AddressInfo).port}`];
+  let onSend = () => {};
+  const lines: string[] = [];
+  const author = await share(address, folder, 'Swap', await loadKey(join(root, 'swap-key')),
+    (line) => { lines.push(line); onSend(); });
+  const [result] = await search(address, '');
+
+  await rename(join(folder, 'book.txt'), join(folder, 'old'));
+  await symlink(join(root, 'private'), join(folder, 'book.txt'));
+  await assert.rejects(download(result, join(root, 'swapped')), /could not send/);
+  assert.ok(lines.some((line) => line.startsWith('Upload failed')));
+
+  await rm(join(folder, 'book.txt'));
+  await rename(join(folder, 'old'), join(folder, 'book.txt'));
+  onSend = () => own.stop();
+  assert.ok(content.equals(await readFile(await download(result, join(root, 'survived')))));
+  author.stop();
 });
