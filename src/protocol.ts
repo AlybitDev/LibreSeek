@@ -39,7 +39,7 @@ export type FromServer =
 
 // Directly between reader and author, over the data channel.
 export type Request = { type: 'search'; query: string } | { type: 'get'; hash: string };
-export type Reply = { type: 'results'; books: Book[] } | { type: 'done' };
+export type Reply = { type: 'results'; books: Book[] } | { type: 'done' } | { type: 'busy' } | { type: 'failed' };
 
 export const CHUNK_SIZE = 16 * 1024;
 export const MAX_BOOKS = 500;
@@ -50,6 +50,17 @@ export const publicKeyString = (key: KeyObject) =>
 
 export const fingerprint = (key: string) =>
   createHash('sha256').update(key).digest('hex').slice(0, 12);
+
+// Only the one standard spelling of an Ed25519 key, so it cannot be padded.
+export function isPublicKey(key: unknown): key is string {
+  if (typeof key !== 'string' || key.length > 100) return false;
+  try {
+    const parsed = createPublicKey({ key: Buffer.from(key, 'base64'), type: 'spki', format: 'der' });
+    return parsed.asymmetricKeyType === 'ed25519' && parsed.export({ type: 'spki', format: 'der' }).toString('base64') === key;
+  } catch {
+    return false;
+  }
+}
 
 export const signData = (key: KeyObject, data: unknown[]) =>
   sign(null, Buffer.from(JSON.stringify(data)), key).toString('base64');

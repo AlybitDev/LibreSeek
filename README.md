@@ -8,6 +8,8 @@ Needs Node 22.18 or newer.
 
 ```sh
 npm install
+
+# Each of these in its own terminal; the first two keep running.
 npm run server                                             # a start server
 npm run client -- share ~/my-books --name "Your pen name"  # an author
 npm run client -- search dragon                            # a reader
@@ -36,7 +38,7 @@ use the `.deb`: the AppImage is blocked by the system's sandbox rule.
 - Searches and book files go directly between reader and author.
 - Clients join every start server listed, and rejoin any that drop.
 - Files travel over WebRTC, so a browser client can join the same network later.
-- Authors sign their replies with a key kept in `~/.libreseek`. Keep it to keep your identity.
+- Authors sign each WebRTC connection answer with a key kept in `~/.libreseek`. Keep it to keep your identity.
 - Downloads are checked against the listed SHA-256.
 
 ## Limits
@@ -47,5 +49,6 @@ use the `.deb`: the AppImage is blocked by the system's sandbox rule.
 - A search connects to each online author (up to 100 per start server).
 - Peers can see each other's IP address.
 - A STUN server (Google's by default) is used to find public addresses. Change it with `LIBRESEEK_STUN`.
-- A start server could pair a pen name with the wrong key. Check the key fingerprint.
+- A start server could pair a pen name with the wrong key. Compare the fingerprint the author's
+  client prints with the part of the book id before the hyphen, using a channel you trust.
 - Not tested across the internet yet.

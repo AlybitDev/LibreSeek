@@ -45,7 +45,7 @@ try {
     }
     process.exit(0);
   } else if (command === 'get' && rest[0]) {
-    const result = (await search(servers, '')).find((r) => id(r.key, r.hash) === rest[0]);
+    const result = (await search(servers, rest[0].split('-')[1] ?? '')).find((r) => id(r.key, r.hash) === rest[0]);
     if (!result) throw new Error('No online book has that id.');
     console.log(`Saved ${await download(result, values.to)}`);
     process.exit(0);
